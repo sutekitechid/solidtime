@@ -51,7 +51,11 @@ import { isAllowedToPerformPremiumAction } from '@/utils/billing';
 import { canCreateProjects, canViewAllTimeEntries } from '@/utils/permissions';
 import ReportingExportModal from '@/Components/Common/Reporting/ReportingExportModal.vue';
 import ReportingFilterBar from '@/Components/Common/Reporting/ReportingFilterBar.vue';
+import AttendanceRow from '@/Components/Common/Attendance/AttendanceRow.vue';
 import { useTimeEntriesReportQuery } from '@/utils/useTimeEntriesReportQuery';
+import { useAttendancesReportQuery } from '@/utils/useAttendancesReportQuery';
+import { canViewAllAttendances } from '@/utils/attendancePermissions';
+import type { Attendance } from '@/utils/attendance';
 import { useTimeEntriesMutations } from '@/utils/useTimeEntriesMutations';
 import { useOrganizationQuery } from '@/utils/useOrganizationQuery';
 import type { TagMatchType } from '@/types/reporting';
@@ -150,6 +154,38 @@ async function deleteTimeEntries(timeEntries: TimeEntry[]) {
 
 const timeEntries = computed(() => {
     return timeEntryResponse?.value?.data || [];
+});
+
+const attendanceFilterParams = computed(() => ({
+    member_id: !canViewAllAttendances()
+        ? (getCurrentMembershipId() ?? undefined)
+        : undefined,
+    member_ids: selectedMembers.value.length > 0 ? selectedMembers.value : undefined,
+    start: startDate.value,
+    end: endDate.value,
+}));
+const { data: attendanceResponse } = useAttendancesReportQuery(attendanceFilterParams);
+const attendances = computed<Attendance[]>(() => attendanceResponse.value?.data ?? []);
+
+type ReportRow =
+    | { type: 'time-entry'; sort: string; entry: TimeEntry }
+    | { type: 'attendance'; sort: string; attendance: Attendance };
+
+const reportRows = computed<ReportRow[]>(() => {
+    const rows: ReportRow[] = timeEntries.value.map((entry) => ({
+        type: 'time-entry',
+        sort: entry.start,
+        entry,
+    }));
+    for (const attendance of attendances.value) {
+        rows.push({
+            type: 'attendance',
+            sort: attendance.start_time,
+            attendance,
+        });
+    }
+
+    return rows.sort((a, b) => b.sort.localeCompare(a.sort));
 });
 
 onMounted(async () => {
@@ -363,9 +399,14 @@ async function downloadExport(format: ExportFormat) {
             @select-all="selectedTimeEntries = [...timeEntries]"
             @unselect-all="selectedTimeEntries = []"></TimeEntryMassActionRow>
         <div class="w-full relative @container">
-            <div v-for="entry in timeEntries" :key="entry.id">
+            <div v-for="row in reportRows" :key="row.type + '-' + (row.type === 'time-entry' ? row.entry.id : row.attendance.id)">
+                <AttendanceRow
+                    v-if="row.type === 'attendance'"
+                    :attendance="row.attendance"
+                    :members="members" />
                 <TimeEntryRow
-                    :selected="selectedTimeEntries.some((item) => item.id === entry.id)"
+                    v-else
+                    :selected="selectedTimeEntries.some((item) => item.id === row.entry.id)"
                     :can-create-project="canCreateProjects()"
                     :create-client
                     :create-project
@@ -376,24 +417,24 @@ async function downloadExport(format: ExportFormat) {
                     :clients
                     :create-tag
                     :update-time-entry
-                    :on-start-stop-click="() => startTimeEntryFromExisting(entry)"
-                    :delete-time-entry="() => deleteTimeEntries([entry])"
+                    :on-start-stop-click="() => startTimeEntryFromExisting(row.entry)"
+                    :delete-time-entry="() => deleteTimeEntries([row.entry])"
                     :currency="getOrganizationCurrencyString()"
                     :organization-billable-rate="organization?.billable_rate ?? null"
-                    :duplicate-time-entry="() => createTimeEntry(entry)"
+                    :duplicate-time-entry="() => createTimeEntry(row.entry)"
                     :members="members"
                     is-report
                     show-date
                     show-member
-                    :time-entry="entry"
-                    @selected="selectedTimeEntries.push(entry)"
+                    :time-entry="row.entry"
+                    @selected="selectedTimeEntries.push(row.entry)"
                     @unselected="
                         selectedTimeEntries = selectedTimeEntries.filter(
-                            (item) => item.id !== entry.id
+                            (item) => item.id !== row.entry.id
                         )
                     "></TimeEntryRow>
             </div>
-            <div v-if="timeEntries.length === 0">
+            <div v-if="reportRows.length === 0">
                 <div class="text-center pt-12">
                     <ClockIcon class="w-8 text-icon-default inline pb-2"></ClockIcon>
                     <h3 class="text-text-primary font-semibold">No time entries found</h3>

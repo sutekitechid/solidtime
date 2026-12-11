@@ -156,6 +156,7 @@
                 <th>Time Entry</th>
                 <th>User</th>
                 <th style="text-align: center;">Time</th>
+                <th>Attendance</th>
                 <th>Duration</th>
                 <th>Billable</th>
                 <th>Break</th>
@@ -163,39 +164,74 @@
             </tr>
             </thead>
             <tbody>
-            @foreach($timeEntries as $timeEntry)
-                <tr>
-                    <td style="overflow-wrap: break-word; max-width: 250px;">
-                        {{ $timeEntry->description === '' ? '-' : $timeEntry->description }} <br>
-                        @if($timeEntry->task?->name)
-                            <span style="font-weight: 600;">Task:</span> {{ $timeEntry->task?->name ?? '-' }} <br>
-                        @endif
-                        @if($timeEntry->project?->name)
-                            <span style="font-weight: 600;">Project:</span> {{ $timeEntry->project?->name }} <br>
-                        @endif
-                        @if($timeEntry->client?->name)
-                            <span style="font-weight: 600;">
-                                    Client:
-                                </span>{{ $timeEntry->client?->name }} <br>
-                        @endif
-                    </td>
-                    <td style="overflow-wrap: break-word; min-width: 75px;">{{ $timeEntry->user->name }}</td>
-                    <td style="overflow-wrap: break-word; min-width: 150px; text-align: center;">
-                        @if($timeEntry->start->timezone($timezone)->format('Y-m-d') === $timeEntry->end->timezone($timezone)->format('Y-m-d'))
-                            {{ $localization->formatDate($timeEntry->start->timezone($timezone)) }}
-                        @else
-                            {{ $localization->formatDate($timeEntry->start->timezone($timezone)) }} - <br> {{ $localization->formatDate($timeEntry->end->timezone($timezone)) }}
-                        @endif
-                        <br>
-                        {{ $localization->formatTime($timeEntry->start->timezone($timezone)) }} - {{ $localization->formatTime($timeEntry->end->timezone($timezone)) }}
-                    </td>
-                    <td style="overflow-wrap: break-word; min-width: 75px;">
-                        {{ $localization->formatIntervalForReporting($timeEntry->getDuration()) }}
-                    </td>
-                    <td style="overflow-wrap: break-word;">{{ $timeEntry->billable ? 'Yes' : 'No' }}</td>
-                    <td style="overflow-wrap: break-word;">{{ $timeEntry->type === \App\Enums\TimeEntryType::Break ? 'Yes' : 'No' }}</td>
-                    <td style="overflow-wrap: break-word; min-width: 75px;">{{ count($timeEntry->tagsRelation) === 0 ? '-' : $timeEntry->tagsRelation->implode('name', ', ') }}</td>
-                </tr>
+            @foreach($timeEntries as $item)
+                @if($item instanceof \App\Models\Attendance)
+                    <tr>
+                        <td style="overflow-wrap: break-word; max-width: 250px;">
+                            {{ __('attendance.'.$item->status->value) }} <br>
+                            @if($item->note)
+                                <span style="font-weight: 600;">Note:</span> {{ $item->note }} <br>
+                            @endif
+                        </td>
+                        <td style="overflow-wrap: break-word; min-width: 75px;">{{ $item->member->user->name }}</td>
+                        <td style="overflow-wrap: break-word; min-width: 150px; text-align: center;">
+                            {{ $localization->formatDate($item->start_time->timezone($timezone)) }} <br>
+                            {{ $localization->formatTime($item->start_time->timezone($timezone)) }} - {{ $localization->formatTime($item->end_time->timezone($timezone)) }}
+                        </td>
+                        <td style="overflow-wrap: break-word; min-width: 75px;">{{ __('attendance.'.$item->status->value) }}</td>
+                        <td style="overflow-wrap: break-word; min-width: 75px;">
+                            {{ $localization->formatIntervalForReporting(CarbonInterval::seconds(app(\App\Service\AttendanceService::class)->effectiveSeconds($item))) }}
+                        </td>
+                        <td style="overflow-wrap: break-word;">-</td>
+                        <td style="overflow-wrap: break-word;">No</td>
+                        <td style="overflow-wrap: break-word; min-width: 75px;">-</td>
+                    </tr>
+                @else
+                    @php
+                        $timeEntry = $item;
+                    @endphp
+                    <tr>
+                        <td style="overflow-wrap: break-word; max-width: 250px;">
+                            {{ $timeEntry->description === '' ? '-' : $timeEntry->description }} <br>
+                            @if($timeEntry->task?->name)
+                                <span style="font-weight: 600;">Task:</span> {{ $timeEntry->task?->name ?? '-' }} <br>
+                            @endif
+                            @if($timeEntry->project?->name)
+                                <span style="font-weight: 600;">Project:</span> {{ $timeEntry->project?->name }} <br>
+                            @endif
+                            @if($timeEntry->client?->name)
+                                <span style="font-weight: 600;">
+                                        Client:
+                                    </span>{{ $timeEntry->client?->name }} <br>
+                            @endif
+                        </td>
+                        <td style="overflow-wrap: break-word; min-width: 75px;">{{ $timeEntry->user->name }}</td>
+                        <td style="overflow-wrap: break-word; min-width: 150px; text-align: center;">
+                            @if($timeEntry->start->timezone($timezone)->format('Y-m-d') === $timeEntry->end->timezone($timezone)->format('Y-m-d'))
+                                {{ $localization->formatDate($timeEntry->start->timezone($timezone)) }}
+                            @else
+                                {{ $localization->formatDate($timeEntry->start->timezone($timezone)) }} - <br> {{ $localization->formatDate($timeEntry->end->timezone($timezone)) }}
+                            @endif
+                            <br>
+                            {{ $localization->formatTime($timeEntry->start->timezone($timezone)) }} - {{ $localization->formatTime($timeEntry->end->timezone($timezone)) }}
+                        </td>
+                        <td style="overflow-wrap: break-word; min-width: 75px;">
+                            @php
+                                $attendanceStatus = app(\App\Service\AttendanceLookup::class)->statusFor(
+                                    $timeEntry->member_id,
+                                    $timeEntry->start->timezone($timezone)->format('Y-m-d')
+                                );
+                            @endphp
+                            {{ $attendanceStatus !== null ? __('attendance.'.$attendanceStatus) : '-' }}
+                        </td>
+                        <td style="overflow-wrap: break-word; min-width: 75px;">
+                            {{ $localization->formatIntervalForReporting($timeEntry->getDuration()) }}
+                        </td>
+                        <td style="overflow-wrap: break-word;">{{ $timeEntry->billable ? 'Yes' : 'No' }}</td>
+                        <td style="overflow-wrap: break-word;">{{ $timeEntry->type === \App\Enums\TimeEntryType::Break ? 'Yes' : 'No' }}</td>
+                        <td style="overflow-wrap: break-word; min-width: 75px;">{{ count($timeEntry->tagsRelation) === 0 ? '-' : $timeEntry->tagsRelation->implode('name', ', ') }}</td>
+                    </tr>
+                @endif
             @endforeach
             </tbody>
         </table>

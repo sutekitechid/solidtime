@@ -62,6 +62,16 @@ abstract class CsvExport
     abstract public function mapRow(Model $model): array;
 
     /**
+     * Additional rows that are appended after the query results.
+     *
+     * @return array<int, array<string, string|float|Carbon|null>>
+     */
+    protected function extraRows(): array
+    {
+        return [];
+    }
+
+    /**
      * @throws CannotInsertRecord
      * @throws Exception
      * @throws UnavailableStream
@@ -85,6 +95,14 @@ abstract class CsvExport
                 $writer->insertOne(array_values($row));
             }
         });
+
+        foreach ($this->extraRows() as $data) {
+            $row = $this->convertRow($data);
+            $this->validateRow($row);
+
+            $writer->insertOne(array_values($row));
+        }
+
         Storage::disk($this->disk)->putFileAs($this->folderPath, new File($tempDirectory->path($this->filename)), $this->filename);
         $tempDirectory->delete();
     }
@@ -93,7 +111,7 @@ abstract class CsvExport
      * @param  array<string, string|float|Carbon|null>  $data
      * @return array<string, string>
      */
-    private function convertRow(array $data): array
+    protected function convertRow(array $data): array
     {
         $convertedRow = [];
         foreach ($data as $key => $value) {
@@ -114,7 +132,7 @@ abstract class CsvExport
     /**
      * @param  array<string, string>  $row
      */
-    private function validateRow(array $row): void
+    protected function validateRow(array $row): void
     {
         if (array_keys($row) !== static::HEADER) {
             throw new LogicException('Invalid row');
