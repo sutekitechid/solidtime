@@ -58,5 +58,4 @@ return [
         CurrencyFormat::SymbolBeforeWithSpace->value => '€ 111',
         CurrencyFormat::SymbolAfterWithSpace->value => '111 €',
     ],
-
 ];

@@ -218,6 +218,11 @@ const page = usePage<{
                                 :current="route().current('team-timers')"
                                 :href="route('team-timers')"></NavigationSidebarItem>
                             <NavigationSidebarItem
+                                title="Attendance"
+                                :icon="CalendarIcon"
+                                :current="route().current('attendance')"
+                                :href="route('attendance')"></NavigationSidebarItem>
+                            <NavigationSidebarItem
                                 title="Reporting"
                                 :icon="ChartBarIcon"
                                 :sub-items="[

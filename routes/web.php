@@ -54,6 +54,10 @@ Route::middleware([
         return Inertia::render('TeamTimers');
     })->name('team-timers');
 
+    Route::get('/attendance', function () {
+        return Inertia::render('Attendance');
+    })->name('attendance');
+
     Route::get('/reporting', function () {
         return Inertia::render('Reporting');
     })->name('reporting');

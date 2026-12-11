@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\Api\FallbackController;
 use App\Http\Controllers\Api\V1\ApiTokenController;
+use App\Http\Controllers\Api\V1\AttendanceController;
 use App\Http\Controllers\Api\V1\ChartController;
 use App\Http\Controllers\Api\V1\ClientController;
 use App\Http\Controllers\Api\V1\CurrencyController;
@@ -120,6 +121,13 @@ Route::prefix('v1')->name('v1.')->group(static function (): void {
             Route::patch('/time-entries', [TimeEntryController::class, 'updateMultiple'])->name('update-multiple')->middleware('check-organization-blocked');
             Route::delete('/time-entries/{timeEntry}', [TimeEntryController::class, 'destroy'])->name('destroy');
             Route::delete('/time-entries', [TimeEntryController::class, 'destroyMultiple'])->name('destroy-multiple');
+        });
+
+        // Attendance routes (sick / permission / leave markers)
+        Route::name('attendances.')->prefix('/organizations/{organization}')->group(static function (): void {
+            Route::get('/attendances', [AttendanceController::class, 'index'])->name('index');
+            Route::put('/attendances', [AttendanceController::class, 'store'])->name('store')->middleware('check-organization-blocked');
+            Route::delete('/attendances/{attendance}', [AttendanceController::class, 'destroy'])->name('destroy');
         });
 
         Route::name('users.time-entries.')->group(static function (): void {
