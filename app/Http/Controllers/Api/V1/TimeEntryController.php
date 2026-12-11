@@ -25,11 +25,13 @@ use App\Http\Resources\V1\TimeEntry\TimeEntryCollection;
 use App\Http\Resources\V1\TimeEntry\TimeEntryResource;
 use App\Jobs\RecalculateSpentTimeForProject;
 use App\Jobs\RecalculateSpentTimeForTask;
+use App\Models\Attendance;
 use App\Models\Member;
 use App\Models\Organization;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\TimeEntry;
+use App\Service\AttendanceService;
 use App\Service\BillableRateService;
 use App\Service\LocalizationService;
 use App\Service\ReportExport\TimeEntriesDetailedCsvExport;
@@ -256,7 +258,7 @@ class TimeEntryController extends Controller
      *
      * @operationId exportTimeEntries
      */
-    public function indexExport(Organization $organization, TimeEntryIndexExportRequest $request, TimeEntryAggregationService $timeEntryAggregationService, BillableRateService $billableRateService): JsonResponse
+    public function indexExport(Organization $organization, TimeEntryIndexExportRequest $request, TimeEntryAggregationService $timeEntryAggregationService, BillableRateService $billableRateService, AttendanceService $attendanceService): JsonResponse
     {
         $member = $this->member($organization);
         /** @var Member|null $memberFilter */
@@ -286,12 +288,27 @@ class TimeEntryController extends Controller
             'user',
             'tagsRelation',
         ]);
+
+        $memberIds = $request->input('member_ids');
+        $canViewAttendances = ($memberFilter !== null && $memberFilter->getKey() === $member->getKey())
+            ? $this->hasPermission($organization, 'attendances:view:own')
+            : $this->hasPermission($organization, 'attendances:view:all');
+        $attendances = $canViewAttendances
+            ? $attendanceService->getForReport(
+                $organization,
+                $memberFilter,
+                is_array($memberIds) ? $memberIds : [],
+                $request->getStart()->timezone($timezone)->toDateString(),
+                $request->getEnd()->timezone($timezone)->toDateString(),
+            )
+            : null;
+
         $filename = 'time-entries-export-'.now()->format('Y-m-d_H-i-s').'-'.Str::uuid().'.'.$format->getFileExtension();
         $folderPath = 'exports';
         $path = $folderPath.'/'.$filename;
         $localizationService = LocalizationService::forOrganization($organization);
         if ($format === ExportFormat::CSV) {
-            $export = new TimeEntriesDetailedCsvExport(config('filesystems.private'), $folderPath, $filename, $timeEntriesQuery, 1000, $timezone);
+            $export = new TimeEntriesDetailedCsvExport(config('filesystems.private'), $folderPath, $filename, $timeEntriesQuery, 1000, $timezone, $attendances);
             $export->export();
         } elseif ($format === ExportFormat::PDF) {
             if (config('services.gotenberg.url') === null && ! $debug) {
@@ -315,8 +332,14 @@ class TimeEntryController extends Controller
                 $roundingType,
                 $roundingMinutes,
             );
+            /** @var Collection<int, Attendance|TimeEntry> $reportRows */
+            $reportRows = $timeEntriesQuery->get()
+                ->toBase()
+                ->merge($attendances)
+                ->sortByDesc(fn (Attendance|TimeEntry $model): \Carbon\Carbon => $model instanceof Attendance ? $model->start_time : $model->start)
+                ->values();
             $html = Blade::render($viewFile, [
-                'timeEntries' => $timeEntriesQuery->get(),
+                'timeEntries' => $reportRows,
                 'aggregatedData' => $aggregatedData,
                 'timezone' => $timezone,
                 'currency' => $organization->currency,
@@ -358,7 +381,7 @@ class TimeEntryController extends Controller
                 ->putFileAs($folderPath, new File($tempFolder->path($filenameTemp)), $filename);
         } else {
             Excel::store(
-                new TimeEntriesDetailedExport($timeEntriesQuery, $format, $timezone, $localizationService),
+                new TimeEntriesDetailedExport($timeEntriesQuery, $format, $timezone, $localizationService, $attendances),
                 $path,
                 config('filesystems.private'),
                 $format->getExportPackageType(),
@@ -962,6 +985,7 @@ class TimeEntryController extends Controller
     {
         $this->checkAnyPermission($organization, ['time-entries:delete:all', 'time-entries:delete:own']);
         $canDeleteAll = $this->hasPermission($organization, 'time-entries:delete:all');
+        $member = $canDeleteAll ? null : $this->member($organization);
 
         $ids = $request->validated('ids');
         $timeEntries = TimeEntry::query()
@@ -986,7 +1010,7 @@ class TimeEntryController extends Controller
                 continue;
             }
 
-            if (! $canDeleteAll && $timeEntry->member_id !== $this->member($organization)->getKey()) {
+            if ($member !== null && $timeEntry->member_id !== $member->getKey()) {
                 $error->push($id);
 
                 continue;

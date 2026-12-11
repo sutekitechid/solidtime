@@ -9,6 +9,9 @@ import {
     getCurrentOrganizationId,
     getCurrentUserId,
 } from '@/utils/useUser';
+import { useTodayAttendance, isTimeWithinAttendance } from '@/utils/useTodayAttendance';
+import { getLocalizedDayJs } from '@/packages/ui/src/utils/time';
+import { ATTENDANCE_STATUS_LABELS } from '@/utils/attendance';
 import { useLocalStorage } from '@vueuse/core';
 import { useNotificationsStore } from '@/utils/notification';
 import { useQueryClient } from '@tanstack/vue-query';
@@ -57,6 +60,7 @@ export const useCurrentTimeEntryStore = defineStore('currentTimeEntry', () => {
     const currentTimeEntry = ref<TimeEntry>({ ...emptyTimeEntry });
     const { handleApiRequestNotifications } = useNotificationsStore();
     const queryClient = useQueryClient();
+    const { todayAttendance, load: loadTodayAttendance } = useTodayAttendance();
     useLocalStorage('solidtime/current-time-entry', currentTimeEntry, {
         deep: true,
     });
@@ -118,6 +122,21 @@ export const useCurrentTimeEntryStore = defineStore('currentTimeEntry', () => {
                 currentTimeEntry.value.start !== ''
                     ? currentTimeEntry.value.start
                     : dayjs().utc().format();
+
+            await loadTodayAttendance();
+            const attendance = todayAttendance.value;
+            if (attendance !== null && isTimeWithinAttendance(attendance, startTime)) {
+                const attendanceLabel = ATTENDANCE_STATUS_LABELS[attendance.status];
+                const attendanceStart = getLocalizedDayJs(attendance.start_time).format('HH:mm');
+                const attendanceEnd = getLocalizedDayJs(attendance.end_time).format('HH:mm');
+                const timerStart = getLocalizedDayJs(startTime).format('HH:mm');
+                const proceed = window.confirm(
+                    `The timer start time (${timerStart}) is within your ${attendanceLabel} attendance (${attendanceStart} - ${attendanceEnd}).\n\nPress "OK" to start the timer anyway, or "Cancel" to adjust the start time.`
+                );
+                if (!proceed) {
+                    return;
+                }
+            }
             const response = await handleApiRequestNotifications(
                 () =>
                     api.createTimeEntry(

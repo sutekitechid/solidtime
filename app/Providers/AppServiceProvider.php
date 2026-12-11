@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Models\Attendance;
 use App\Models\Client;
 use App\Models\FailedJob;
 use App\Models\Member;
@@ -16,6 +17,7 @@ use App\Models\Tag;
 use App\Models\Task;
 use App\Models\TimeEntry;
 use App\Models\User;
+use App\Service\AuthenticationContract;
 use App\Service\BillingContract;
 use App\Service\GoalsContract;
 use App\Service\IpLookup\IpLookupServiceContract;
@@ -32,6 +34,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
+use Illuminate\Mail\Markdown;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -64,6 +67,7 @@ class AppServiceProvider extends ServiceProvider
         Model::preventSilentlyDiscardingAttributes(! $this->app->isProduction());
         Model::preventAccessingMissingAttributes(! $this->app->isProduction());
         Relation::enforceMorphMap([
+            'attendance' => Attendance::class,
             'client' => Client::class,
             'failed-job' => FailedJob::class,
             'membership' => Member::class,
@@ -77,6 +81,9 @@ class AppServiceProvider extends ServiceProvider
             'user' => User::class,
         ]);
         Model::unguard();
+
+        // Mail: render user-provided values (e.g. names) as plain text instead of Markdown
+        Markdown::withSecuredEncoding();
 
         // Filament
         Section::configureUsing(function (Section $section): void {
@@ -105,6 +112,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(IpLookupServiceContract::class, NoIpLookupService::class);
         $this->app->bind(BillingContract::class);
         $this->app->bind(GoalsContract::class);
+        $this->app->bind(AuthenticationContract::class);
 
         // Storage
         // The local driver ignores the ResponseContentDisposition option of temporaryUrl,
