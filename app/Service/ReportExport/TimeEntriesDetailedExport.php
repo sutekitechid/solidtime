@@ -75,6 +75,10 @@ class TimeEntriesDetailedExport implements FromIterator, ShouldAutoSize, WithCol
      * the attendance markers into the same descending order, instead of
      * loading every time entry into memory at once.
      *
+     * lazy() fetches the query in chunks via get(), so the eager loads
+     * configured on the builder apply per chunk. cursor() must not be used
+     * here: it hydrates models one by one without eager loading relations.
+     *
      * @return Iterator<TimeEntry|Attendance>
      */
     public function iterator(): Iterator
@@ -86,7 +90,7 @@ class TimeEntriesDetailedExport implements FromIterator, ShouldAutoSize, WithCol
         $attendanceIndex = 0;
         $attendanceCount = count($attendances);
 
-        foreach ($this->builder->cursor() as $timeEntry) {
+        foreach ($this->builder->lazy(1000) as $timeEntry) {
             while ($attendanceIndex < $attendanceCount && $attendances[$attendanceIndex]->start_time >= $timeEntry->start) {
                 yield $attendances[$attendanceIndex];
                 $attendanceIndex++;

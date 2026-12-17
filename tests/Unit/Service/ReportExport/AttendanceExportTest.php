@@ -13,6 +13,7 @@ use App\Service\AttendanceService;
 use App\Service\LocalizationService;
 use App\Service\ReportExport\TimeEntriesDetailedCsvExport;
 use App\Service\ReportExport\TimeEntriesDetailedExport;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -71,6 +72,8 @@ class AttendanceExportTest extends TestCaseWithDatabase
         $date = Carbon::create(2026, 12, 1, 0, 0, 0, 'UTC');
         $timeEntry = TimeEntry::factory()->forOrganization($data->organization)->forMember($data->member)
             ->startWithDuration($date->copy()->setTime(9, 0, 0), 3600)->create();
+        $secondTimeEntry = TimeEntry::factory()->forOrganization($data->organization)->forMember($data->member)
+            ->startWithDuration($date->copy()->setTime(10, 0, 0), 1800)->create();
         Attendance::factory()->forMember($data->member)->create([
             'date' => $date->copy()->startOfDay(),
             'status' => AttendanceStatus::Leave,
@@ -88,7 +91,11 @@ class AttendanceExportTest extends TestCaseWithDatabase
             '2026-12-31'
         );
         $export = new TimeEntriesDetailedExport(
-            TimeEntry::query()->where('id', $timeEntry->getKey()),
+            TimeEntry::query()
+                ->whereIn('id', [$timeEntry->getKey(), $secondTimeEntry->getKey()])
+                ->with(['task', 'client', 'project', 'user', 'tagsRelation'])
+                ->orderBy('time_entries.start', 'desc')
+                ->orderBy('time_entries.id'),
             ExportFormat::XLSX,
             'UTC',
             LocalizationService::forOrganization($data->organization),
@@ -96,7 +103,15 @@ class AttendanceExportTest extends TestCaseWithDatabase
         );
 
         // Act
-        $export->store('attendance.xlsx', config('filesystems.private'), ExportFormat::XLSX->getExportPackageType());
+        // The streamed export must eager load the relations it maps; with
+        // lazy loading prevented, a builder that skips eager loads (such as
+        // cursor()) would fail here instead of issuing per-row queries.
+        Model::preventLazyLoading(true);
+        try {
+            $export->store('attendance.xlsx', config('filesystems.private'), ExportFormat::XLSX->getExportPackageType());
+        } finally {
+            Model::preventLazyLoading(false);
+        }
 
         // Assert
         $path = Storage::disk(config('filesystems.private'))->path('attendance.xlsx');
