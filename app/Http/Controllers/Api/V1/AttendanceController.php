@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Enums\AttendanceDurationMode;
 use App\Enums\Role;
+use App\Http\Requests\V1\Attendance\AttendanceIndexRequest;
 use App\Http\Requests\V1\Attendance\AttendanceStoreRequest;
 use App\Http\Resources\V1\Attendance\AttendanceCollection;
 use App\Http\Resources\V1\Attendance\AttendanceResource;
@@ -36,11 +37,11 @@ class AttendanceController extends Controller
      *
      * @operationId getAttendances
      */
-    public function index(Organization $organization): JsonResource
+    public function index(Organization $organization, AttendanceIndexRequest $request): JsonResource
     {
         $member = $this->member($organization);
         /** @var Member|null $memberFilter */
-        $memberFilter = request()->has('member_id') ? Member::query()->whereBelongsTo($organization, 'organization')->findOrFail(request()->input('member_id')) : null;
+        $memberFilter = $request->has('member_id') ? Member::query()->whereBelongsTo($organization, 'organization')->findOrFail($request->validated('member_id')) : null;
 
         $canViewAll = $this->hasPermission($organization, 'attendances:view:all');
         if ($memberFilter !== null && $memberFilter->getKey() === $member->getKey()) {
@@ -62,17 +63,18 @@ class AttendanceController extends Controller
         if ($memberFilter !== null) {
             $query->where('member_id', $memberFilter->getKey());
         }
-        if (request()->has('member_ids')) {
-            $query->whereIn('member_id', (array) request()->input('member_ids'));
+        $memberIds = $request->getMemberIds();
+        if ($memberIds !== []) {
+            $query->whereIn('member_id', $memberIds);
         }
-        if (request()->has('start')) {
-            $query->where('date', '>=', Carbon::parse(request()->input('start')));
+        if ($request->getStartDate() !== null) {
+            $query->where('date', '>=', $request->getStartDate());
         }
-        if (request()->has('end')) {
-            $query->where('date', '<=', Carbon::parse(request()->input('end')));
+        if ($request->getEndDate() !== null) {
+            $query->where('date', '<=', $request->getEndDate());
         }
 
-        return AttendanceCollection::make($query->paginate(500));
+        return AttendanceCollection::make($query->paginate($request->getPerPage()));
     }
 
     /**

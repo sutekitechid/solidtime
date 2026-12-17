@@ -36,13 +36,21 @@ class AttendanceExportTest extends TestCaseWithDatabase
         ]);
         Storage::fake(config('filesystems.private'));
 
+        $attendances = app(AttendanceService::class)->getForReport(
+            $data->organization,
+            null,
+            [],
+            '2026-12-01',
+            '2026-12-31'
+        );
         $export = new TimeEntriesDetailedCsvExport(
             config('filesystems.private'),
             'exports',
             'test.csv',
             TimeEntry::query()->where('id', $timeEntry->getKey()),
             100,
-            'UTC'
+            'UTC',
+            $attendances
         );
 
         // Act
@@ -51,7 +59,8 @@ class AttendanceExportTest extends TestCaseWithDatabase
         // Assert
         $csv = Storage::disk(config('filesystems.private'))->get('exports/test.csv');
         $this->assertIsString($csv);
-        $this->assertStringContainsString('Attendance', $csv);
+        // Attendance columns are appended after the pre-existing columns
+        $this->assertStringContainsString('Tags,Date,Attendance', $csv);
         $this->assertStringContainsString('Sick', $csv);
     }
 
@@ -71,11 +80,19 @@ class AttendanceExportTest extends TestCaseWithDatabase
         ]);
         Storage::fake(config('filesystems.private'));
 
+        $attendances = app(AttendanceService::class)->getForReport(
+            $data->organization,
+            null,
+            [],
+            '2026-12-01',
+            '2026-12-31'
+        );
         $export = new TimeEntriesDetailedExport(
             TimeEntry::query()->where('id', $timeEntry->getKey()),
             ExportFormat::XLSX,
             'UTC',
-            LocalizationService::forOrganization($data->organization)
+            LocalizationService::forOrganization($data->organization),
+            $attendances
         );
 
         // Act
@@ -84,6 +101,18 @@ class AttendanceExportTest extends TestCaseWithDatabase
         // Assert
         $path = Storage::disk(config('filesystems.private'))->path('attendance.xlsx');
         $this->assertFileExists($path);
+        $spreadsheet = IOFactory::createReader('Xlsx')->load($path);
+        $values = [];
+        foreach ($spreadsheet->getActiveSheet()->toArray() as $row) {
+            foreach ($row as $value) {
+                if (is_scalar($value)) {
+                    $values[] = (string) $value;
+                }
+            }
+        }
+        $this->assertContains('Leave', $values);
+        $this->assertContains('Date', $values);
+        $this->assertContains('Attendance', $values);
     }
 
     public function test_csv_export_contains_attendance_row_without_time_entry(): void

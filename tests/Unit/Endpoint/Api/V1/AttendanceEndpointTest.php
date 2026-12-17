@@ -273,6 +273,70 @@ class AttendanceEndpointTest extends ApiEndpointTestAbstract
         $this->assertDatabaseMissing(Attendance::class, ['id' => $attendance->getKey()]);
     }
 
+    public function test_index_includes_boundary_dates_and_validates_date_params(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Employee);
+        foreach (['2026-11-30', '2026-12-01', '2026-12-15', '2026-12-31', '2027-01-01'] as $date) {
+            Attendance::factory()->forMember($data->member)->create(['date' => Carbon::parse($date)]);
+        }
+        Passport::actingAs($data->user);
+
+        // Act
+        $response = $this->getJson(route('api.v1.attendances.index', [$data->organization->getKey()]).'?start=2026-12-01&end=2026-12-31');
+
+        // Assert
+        $response->assertStatus(200);
+        $dates = collect($response->json('data'))->pluck('date')->all();
+        $this->assertEqualsCanonicalizing(['2026-12-01', '2026-12-15', '2026-12-31'], $dates);
+
+        // Datetime values and invalid ranges are rejected instead of being compared as timestamps
+        $this->getJson(route('api.v1.attendances.index', [$data->organization->getKey()]).'?start=2026-12-01T09:49:00+07:00')->assertStatus(422);
+        $this->getJson(route('api.v1.attendances.index', [$data->organization->getKey()]).'?start=not-a-date')->assertStatus(422);
+        $this->getJson(route('api.v1.attendances.index', [$data->organization->getKey()]).'?start=2026-12-31&end=2026-12-01')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['end']);
+    }
+
+    public function test_manager_can_delete_employee_attendance_but_not_admin_attendance(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Manager);
+        $employee = Member::factory()->forOrganization($data->organization)->role(Role::Employee)->create();
+        $admin = Member::factory()->forOrganization($data->organization)->role(Role::Admin)->create();
+        $employeeAttendance = Attendance::factory()->forMember($employee)->create();
+        $adminAttendance = Attendance::factory()->forMember($admin)->create();
+        Passport::actingAs($data->user);
+
+        // Act & Assert
+        $this->deleteJson(route('api.v1.attendances.destroy', [$data->organization->getKey(), $employeeAttendance->getKey()]))->assertStatus(204);
+        $this->assertDatabaseMissing(Attendance::class, ['id' => $employeeAttendance->getKey()]);
+
+        $this->deleteJson(route('api.v1.attendances.destroy', [$data->organization->getKey(), $adminAttendance->getKey()]))->assertForbidden();
+        $this->assertDatabaseHas(Attendance::class, ['id' => $adminAttendance->getKey()]);
+    }
+
+    public function test_attendance_of_another_organization_is_not_listed_or_deletable(): void
+    {
+        // Arrange
+        $data = $this->createUserWithRole(Role::Owner);
+        $otherData = $this->createUserWithRole(Role::Owner);
+        $ownAttendance = Attendance::factory()->forMember($data->member)->create();
+        $otherAttendance = Attendance::factory()->forMember($otherData->member)->create();
+        Passport::actingAs($data->user);
+
+        // Assert: listing is scoped to the organization in the route
+        $response = $this->getJson(route('api.v1.attendances.index', [$data->organization->getKey()]));
+        $response->assertStatus(200);
+        $ids = collect($response->json('data'))->pluck('id')->all();
+        $this->assertContains($ownAttendance->getKey(), $ids);
+        $this->assertNotContains($otherAttendance->getKey(), $ids);
+
+        // Assert: deleting via another organization's route is forbidden
+        $this->deleteJson(route('api.v1.attendances.destroy', [$data->organization->getKey(), $otherAttendance->getKey()]))->assertForbidden();
+        $this->assertDatabaseHas(Attendance::class, ['id' => $otherAttendance->getKey()]);
+    }
+
     public function test_time_entry_on_attendance_day_still_works(): void
     {
         // Arrange

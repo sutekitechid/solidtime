@@ -79,8 +79,7 @@ const durationLabel = computed(() =>
                             {{ durationLabel }}
                         </div>
                     </div>
-                    <div
-                        class="flex items-center justify-between mt-1 text-sm text-text-secondary">
+                    <div class="flex items-center justify-between mt-1 text-sm text-text-secondary">
                         <div class="truncate">{{ memberName }}</div>
                         <div class="whitespace-nowrap shrink-0">
                             {{ dateLabel }} · {{ timeLabel }}

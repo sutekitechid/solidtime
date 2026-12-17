@@ -4,47 +4,36 @@ declare(strict_types=1);
 
 namespace App\Service;
 
-use Illuminate\Support\Carbon;
+use App\Models\Attendance;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 /**
- * Batch lookup of attendance markers for exports, so a detailed export with
- * thousands of rows does not run one query per row.
+ * In-memory lookup of attendance markers for exports, built from the
+ * attendance collection that was already filtered for the report
+ * (organization, date range and members). Building the map eagerly keeps
+ * exports at O(1) per row without any extra query, and markers from other
+ * organizations can never leak into an export.
  */
 class AttendanceLookup
 {
     /**
      * @var array<string, string>
      */
-    private array $cache = [];
-
-    private bool $loaded = false;
+    private array $statusByMemberAndDate = [];
 
     /**
-     * @return array<string, string>
+     * @param  Collection<int, Attendance>  $attendances
      */
-    private function load(): array
+    public function __construct(Collection $attendances)
     {
-        if ($this->loaded) {
-            return $this->cache;
+        foreach ($attendances as $attendance) {
+            $key = $attendance->member_id.'|'.$attendance->date->format('Y-m-d');
+            $this->statusByMemberAndDate[$key] = $attendance->status->value;
         }
-
-        /** @var Collection<int, object{member_id: string, date: string, status: string}> $rows */
-        $rows = DB::table('attendances')
-            ->select(['member_id', 'date', 'status'])
-            ->get();
-
-        foreach ($rows as $row) {
-            $this->cache[$row->member_id.'|'.Carbon::parse($row->date)->format('Y-m-d')] = (string) $row->status;
-        }
-        $this->loaded = true;
-
-        return $this->cache;
     }
 
     public function statusFor(string $memberId, string $date): ?string
     {
-        return $this->load()[$memberId.'|'.$date] ?? null;
+        return $this->statusByMemberAndDate[$memberId.'|'.$date] ?? null;
     }
 }

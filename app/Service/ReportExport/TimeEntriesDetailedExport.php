@@ -11,13 +11,13 @@ use App\Models\TimeEntry;
 use App\Service\AttendanceLookup;
 use App\Service\AttendanceService;
 use App\Service\LocalizationService;
-use Carbon\Carbon;
 use Carbon\CarbonInterval;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Iterator;
 use LogicException;
 use Maatwebsite\Excel\Concerns\Exportable;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromIterator;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -31,7 +31,7 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 /**
  * @implements WithMapping<TimeEntry|Attendance>
  */
-class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithColumnFormatting, WithHeadings, WithMapping, WithStyles
+class TimeEntriesDetailedExport implements FromIterator, ShouldAutoSize, WithColumnFormatting, WithHeadings, WithMapping, WithStyles
 {
     use Exportable;
 
@@ -51,6 +51,10 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
      */
     private Collection $attendances;
 
+    private AttendanceLookup $attendanceLookup;
+
+    private AttendanceService $attendanceService;
+
     /**
      * @param  Builder<TimeEntry>  $builder
      * @param  Collection<int, Attendance>  $attendances
@@ -62,22 +66,38 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
         $this->timezone = $timezone;
         $this->localizationService = $localizationService;
         $this->attendances = $attendances ?? new Collection;
+        $this->attendanceLookup = new AttendanceLookup($this->attendances);
+        $this->attendanceService = app(AttendanceService::class);
     }
 
     /**
-     * @return Collection<int, TimeEntry|Attendance>
+     * Stream time entries from the query (ordered by start desc) and merge
+     * the attendance markers into the same descending order, instead of
+     * loading every time entry into memory at once.
+     *
+     * @return Iterator<TimeEntry|Attendance>
      */
-    public function collection(): Collection
+    public function iterator(): Iterator
     {
-        /** @var \Illuminate\Database\Eloquent\Collection<int, TimeEntry> $timeEntries */
-        $timeEntries = $this->builder->get();
+        $attendances = $this->attendances
+            ->sortByDesc(fn (Attendance $attendance) => $attendance->start_time)
+            ->values()
+            ->all();
+        $attendanceIndex = 0;
+        $attendanceCount = count($attendances);
 
-        /** @var Collection<int, TimeEntry|Attendance> $merged */
-        $merged = $timeEntries->toBase()->merge($this->attendances);
+        foreach ($this->builder->cursor() as $timeEntry) {
+            while ($attendanceIndex < $attendanceCount && $attendances[$attendanceIndex]->start_time >= $timeEntry->start) {
+                yield $attendances[$attendanceIndex];
+                $attendanceIndex++;
+            }
 
-        return $merged
-            ->sortByDesc(fn (TimeEntry|Attendance $model): Carbon => $model instanceof Attendance ? $model->start_time : $model->start)
-            ->values();
+            yield $timeEntry;
+        }
+
+        for (; $attendanceIndex < $attendanceCount; $attendanceIndex++) {
+            yield $attendances[$attendanceIndex];
+        }
     }
 
     /**
@@ -87,14 +107,14 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
     {
         if ($this->exportFormat === ExportFormat::XLSX) {
             return [
-                'F' => 'yyyy-mm-dd',
-                'H' => 'yyyy-mm-dd hh:mm:ss',
-                'I' => 'yyyy-mm-dd hh:mm:ss',
-                'K' => NumberFormat::FORMAT_NUMBER_00,
+                'F' => 'yyyy-mm-dd hh:mm:ss',
+                'G' => 'yyyy-mm-dd hh:mm:ss',
+                'I' => NumberFormat::FORMAT_NUMBER_00,
+                'M' => 'yyyy-mm-dd',
             ];
         } elseif ($this->exportFormat === ExportFormat::ODS) {
             return [
-                'K' => NumberFormat::FORMAT_NUMBER_00,
+                'I' => NumberFormat::FORMAT_NUMBER_00,
             ];
         } else {
             throw new LogicException('Unsupported export format.');
@@ -118,14 +138,14 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
      */
     public function headings(): array
     {
+        // The attendance columns are appended at the end so the positions of
+        // the pre-existing columns do not shift for consumers of this export.
         return [
             'Description',
             'Task',
             'Project',
             'Client',
             'User',
-            'Date',
-            'Attendance',
             'Start',
             'End',
             'Duration',
@@ -133,6 +153,8 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
             'Billable',
             'Break',
             'Tags',
+            'Date',
+            'Attendance',
         ];
     }
 
@@ -155,8 +177,6 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
                 $model->project?->name,
                 $model->client?->name,
                 $model->user->name,
-                $model->start->timezone($this->timezone)->format('Y-m-d'),
-                $this->attendanceLabel($model),
                 Date::dateTimeToExcel($model->start->timezone($this->timezone)),
                 $model->end !== null ? Date::dateTimeToExcel($model->end->timezone($this->timezone)) : null,
                 $duration !== null ? $this->localizationService->formatInterval($duration) : null,
@@ -164,6 +184,8 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
                 $model->billable ? 'Yes' : 'No',
                 $model->type === TimeEntryType::Break ? 'Yes' : 'No',
                 $model->tagsRelation->pluck('name')->implode(', '),
+                $model->start->timezone($this->timezone)->format('Y-m-d'),
+                $this->attendanceLabel($model),
             ];
         } elseif ($this->exportFormat === ExportFormat::ODS) {
             return [
@@ -172,8 +194,6 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
                 $model->project?->name,
                 $model->client?->name,
                 $model->user->name,
-                $model->start->timezone($this->timezone)->format('Y-m-d'),
-                $this->attendanceLabel($model),
                 $model->start->timezone($this->timezone)->format('Y-m-d H:i:s'),
                 $model->end?->timezone($this->timezone)?->format('Y-m-d H:i:s'),
                 $duration !== null ? $this->localizationService->formatInterval($duration) : null,
@@ -181,6 +201,8 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
                 $model->billable ? 'Yes' : 'No',
                 $model->type === TimeEntryType::Break ? 'Yes' : 'No',
                 $model->tagsRelation->pluck('name')->implode(', '),
+                $model->start->timezone($this->timezone)->format('Y-m-d'),
+                $this->attendanceLabel($model),
             ];
         } else {
             throw new LogicException('Unsupported export format.');
@@ -192,7 +214,7 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
      */
     private function mapAttendance(Attendance $attendance): array
     {
-        $reportRow = app(AttendanceService::class)->toReportRow($attendance, $this->timezone);
+        $reportRow = $this->attendanceService->toReportRow($attendance, $this->timezone);
         $duration = CarbonInterval::seconds($reportRow['duration_seconds']);
 
         if ($this->exportFormat === ExportFormat::XLSX) {
@@ -202,8 +224,6 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
                 null,
                 null,
                 $reportRow['user'],
-                $reportRow['date'],
-                $reportRow['attendance'],
                 Date::dateTimeToExcel($reportRow['start']),
                 Date::dateTimeToExcel($reportRow['end']),
                 $this->localizationService->formatInterval($duration),
@@ -211,6 +231,8 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
                 '',
                 'No',
                 '',
+                $reportRow['date'],
+                $reportRow['attendance'],
             ];
         } elseif ($this->exportFormat === ExportFormat::ODS) {
             return [
@@ -219,8 +241,6 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
                 null,
                 null,
                 $reportRow['user'],
-                $reportRow['date'],
-                $reportRow['attendance'],
                 $reportRow['start']->format('Y-m-d H:i:s'),
                 $reportRow['end']->format('Y-m-d H:i:s'),
                 $this->localizationService->formatInterval($duration),
@@ -228,6 +248,8 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
                 '',
                 'No',
                 '',
+                $reportRow['date'],
+                $reportRow['attendance'],
             ];
         } else {
             throw new LogicException('Unsupported export format.');
@@ -239,7 +261,7 @@ class TimeEntriesDetailedExport implements FromCollection, ShouldAutoSize, WithC
      */
     private function attendanceLabel($model): string
     {
-        $status = app(AttendanceLookup::class)->statusFor($model->member_id, $model->start->timezone($this->timezone)->format('Y-m-d'));
+        $status = $this->attendanceLookup->statusFor($model->member_id, $model->start->timezone($this->timezone)->format('Y-m-d'));
 
         return $status !== null ? __('attendance.'.$status) : '';
     }

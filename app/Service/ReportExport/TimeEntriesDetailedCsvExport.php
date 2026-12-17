@@ -21,14 +21,14 @@ use Illuminate\Support\Carbon;
  */
 class TimeEntriesDetailedCsvExport extends CsvExport
 {
+    // The attendance columns are appended at the end so the positions of the
+    // pre-existing columns do not shift for consumers of this export.
     public const array HEADER = [
         'Description',
         'Task',
         'Project',
         'Client',
         'User',
-        'Date',
-        'Attendance',
         'Start',
         'End',
         'Duration',
@@ -36,6 +36,8 @@ class TimeEntriesDetailedCsvExport extends CsvExport
         'Billable',
         'Break',
         'Tags',
+        'Date',
+        'Attendance',
     ];
 
     protected const string CARBON_FORMAT = 'Y-m-d H:i:s';
@@ -47,6 +49,12 @@ class TimeEntriesDetailedCsvExport extends CsvExport
      */
     private Collection $attendances;
 
+    private AttendanceLookup $attendanceLookup;
+
+    private IntervalService $intervalService;
+
+    private AttendanceService $attendanceService;
+
     /**
      * @param  Builder<TimeEntry>  $builder
      * @param  Collection<int, Attendance>  $attendances
@@ -57,6 +65,27 @@ class TimeEntriesDetailedCsvExport extends CsvExport
 
         $this->timezone = $timezone;
         $this->attendances = $attendances ?? new Collection;
+        $this->attendanceLookup = new AttendanceLookup($this->attendances);
+        $this->intervalService = app(IntervalService::class);
+        $this->attendanceService = app(AttendanceService::class);
+    }
+
+    /**
+     * @param  TimeEntry  $model
+     */
+    protected function rowSortValue(Model $model): ?Carbon
+    {
+        return $model->start;
+    }
+
+    /**
+     * @param  array<string, string|float|Carbon|null>  $row
+     */
+    protected function extraRowSortValue(array $row): ?Carbon
+    {
+        $start = $row['Start'] ?? null;
+
+        return $start instanceof Carbon ? $start : null;
     }
 
     /**
@@ -64,7 +93,6 @@ class TimeEntriesDetailedCsvExport extends CsvExport
      */
     public function mapRow(Model $model): array
     {
-        $interval = app(IntervalService::class);
         $duration = $model->getDuration();
 
         return [
@@ -73,15 +101,15 @@ class TimeEntriesDetailedCsvExport extends CsvExport
             'Project' => $model->project?->name,
             'Client' => $model->client?->name,
             'User' => $model->user->name,
-            'Date' => $model->start->timezone($this->timezone)->format('Y-m-d'),
-            'Attendance' => $this->attendanceLabel($model),
             'Start' => $model->start->timezone($this->timezone),
-            'End' => $model->end->timezone($this->timezone),
-            'Duration' => $duration !== null ? $interval->format($model->getDuration()) : null,
+            'End' => $model->end?->timezone($this->timezone),
+            'Duration' => $duration !== null ? $this->intervalService->format($model->getDuration()) : null,
             'Duration (decimal)' => $duration?->totalHours,
             'Billable' => $model->billable ? 'Yes' : 'No',
             'Break' => $model->type === TimeEntryType::Break ? 'Yes' : 'No',
             'Tags' => $model->tagsRelation->pluck('name')->implode(', '),
+            'Date' => $model->start->timezone($this->timezone)->format('Y-m-d'),
+            'Attendance' => $this->attendanceLabel($model),
         ];
     }
 
@@ -90,12 +118,10 @@ class TimeEntriesDetailedCsvExport extends CsvExport
      */
     protected function extraRows(): array
     {
-        $interval = app(IntervalService::class);
-        $attendanceService = app(AttendanceService::class);
         $rows = [];
 
         foreach ($this->attendances as $attendance) {
-            $reportRow = $attendanceService->toReportRow($attendance, $this->timezone);
+            $reportRow = $this->attendanceService->toReportRow($attendance, $this->timezone);
             $duration = CarbonInterval::seconds($reportRow['duration_seconds']);
 
             $rows[] = [
@@ -104,15 +130,15 @@ class TimeEntriesDetailedCsvExport extends CsvExport
                 'Project' => null,
                 'Client' => null,
                 'User' => $reportRow['user'],
-                'Date' => $reportRow['date'],
-                'Attendance' => $reportRow['attendance'],
                 'Start' => $reportRow['start'],
                 'End' => $reportRow['end'],
-                'Duration' => $interval->format($duration),
+                'Duration' => $this->intervalService->format($duration),
                 'Duration (decimal)' => $duration->totalHours,
                 'Billable' => '',
                 'Break' => 'No',
                 'Tags' => '',
+                'Date' => $reportRow['date'],
+                'Attendance' => $reportRow['attendance'],
             ];
         }
 
@@ -124,7 +150,7 @@ class TimeEntriesDetailedCsvExport extends CsvExport
      */
     private function attendanceLabel($model): string
     {
-        $status = app(AttendanceLookup::class)->statusFor($model->member_id, $model->start->timezone($this->timezone)->format('Y-m-d'));
+        $status = $this->attendanceLookup->statusFor($model->member_id, $model->start->timezone($this->timezone)->format('Y-m-d'));
 
         return $status !== null ? __('attendance.'.$status) : '';
     }

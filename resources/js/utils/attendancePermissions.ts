@@ -26,9 +26,11 @@ export function canManageOwnAttendance() {
 }
 
 /**
- * Role hierarchy mirror of App\Enums\Role::canStopTimerOfRole() — used for
- * deciding whether a manager/admin may set another member's attendance.
- * Single source of truth on the frontend, parity-tested against the backend.
+ * Role hierarchy mirror of App\Enums\Role::canStopTimer() — the backend uses
+ * the same hierarchy for setting attendance — used for deciding whether a
+ * manager/admin may set another member's attendance. Parity with
+ * STOP_TIMER_ALLOWED_TARGETS / canStopTimeEntryForRole is covered by
+ * attendancePermissions.test.ts.
  */
 export const ATTENDANCE_ALLOWED_TARGETS: Record<string, string[]> = {
     owner: ['owner', 'admin', 'manager', 'employee', 'placeholder'],

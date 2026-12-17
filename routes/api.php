@@ -126,7 +126,7 @@ Route::prefix('v1')->name('v1.')->group(static function (): void {
         Route::name('attendances.')->prefix('/organizations/{organization}')->group(static function (): void {
             Route::get('/attendances', [AttendanceController::class, 'index'])->name('index');
             Route::put('/attendances', [AttendanceController::class, 'store'])->name('store')->middleware('check-organization-blocked');
-            Route::delete('/attendances/{attendance}', [AttendanceController::class, 'destroy'])->name('destroy');
+            Route::delete('/attendances/{attendance}', [AttendanceController::class, 'destroy'])->name('destroy')->middleware('check-organization-blocked');
         });
 
         Route::name('users.time-entries.')->group(static function (): void {

@@ -12,7 +12,7 @@ import TextInput from '@/packages/ui/src/Input/TextInput.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { CalendarIcon, TrashIcon } from '@heroicons/vue/20/solid';
 import { useMembersQuery } from '@/utils/useMembersQuery';
-import { getCurrentMembershipId, getCurrentOrganizationId } from '@/utils/useUser';
+import { getCurrentMembershipId, getCurrentOrganizationId, getCurrentRole } from '@/utils/useUser';
 import {
     ATTENDANCE_DURATION_MODE_LABELS,
     ATTENDANCE_PRESETS,
@@ -22,12 +22,18 @@ import {
     type AttendanceStatus,
 } from '@/utils/attendance';
 import { deleteAttendance, fetchAttendances, upsertAttendance } from '@/utils/attendanceApi';
-import { canUpdateAllTimeEntries } from '@/utils/permissions';
+import {
+    canManageOwnAttendance,
+    canUpdateAllAttendances,
+    canUpdateAttendanceForRole,
+} from '@/utils/attendancePermissions';
+import { useQueryClient } from '@tanstack/vue-query';
 import { useNotificationsStore } from '@/utils/notification';
 import { getLocalizedDayJs } from '@/packages/ui/src/utils/time';
 
 const { members } = useMembersQuery();
 const { handleApiRequestNotifications } = useNotificationsStore();
+const queryClient = useQueryClient();
 
 const attendances = ref<Attendance[]>([]);
 const isLoading = ref(true);
@@ -63,6 +69,8 @@ async function load() {
             end: endDate.value,
         });
         attendances.value = result.data;
+    } catch {
+        attendances.value = [];
     } finally {
         isLoading.value = false;
     }
@@ -137,6 +145,7 @@ async function submit() {
             'Attendance saved'
         );
         showModal.value = false;
+        await queryClient.invalidateQueries({ queryKey: ['attendances'] });
         await load();
     } finally {
         saving.value = false;
@@ -144,19 +153,29 @@ async function submit() {
 }
 
 async function remove(attendance: Attendance) {
+    if (!window.confirm('Delete this attendance marker?')) {
+        return;
+    }
     await handleApiRequestNotifications(
         () => deleteAttendance(getCurrentOrganizationId()!, attendance.id),
         'Attendance deleted'
     );
+    await queryClient.invalidateQueries({ queryKey: ['attendances'] });
     await load();
 }
 
 function canEdit(memberId: string): boolean {
     if (memberId === getCurrentMembershipId()) {
-        return true;
+        return canManageOwnAttendance();
     }
-    return canUpdateAllTimeEntries();
+    const target = memberById.value.get(memberId);
+    if (!target) {
+        return false;
+    }
+    return canUpdateAttendanceForRole(getCurrentRole(), target.role, canUpdateAllAttendances());
 }
+
+const editableMembers = computed(() => members.value.filter((member) => canEdit(member.id)));
 
 function memberName(memberId: string): string {
     return memberById.value.get(memberId)?.name ?? 'Unknown member';
@@ -284,7 +303,7 @@ function formatTime(value: string): string {
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectItem
-                                    v-for="member in members"
+                                    v-for="member in editableMembers"
                                     :key="member.id"
                                     :value="member.id">
                                     {{ member.name }}
@@ -331,17 +350,11 @@ function formatTime(value: string): string {
                     <div class="grid grid-cols-2 gap-3">
                         <Field>
                             <FieldLabel for="att_start">Start</FieldLabel>
-                            <TextInput
-                                id="att_start"
-                                v-model="form.start_time"
-                                type="time" />
+                            <TextInput id="att_start" v-model="form.start_time" type="time" />
                         </Field>
                         <Field>
                             <FieldLabel for="att_end">End</FieldLabel>
-                            <TextInput
-                                id="att_end"
-                                v-model="form.end_time"
-                                type="time" />
+                            <TextInput id="att_end" v-model="form.end_time" type="time" />
                         </Field>
                     </div>
                     <Field>

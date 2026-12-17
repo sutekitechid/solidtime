@@ -157,12 +157,10 @@ const timeEntries = computed(() => {
 });
 
 const attendanceFilterParams = computed(() => ({
-    member_id: !canViewAllAttendances()
-        ? (getCurrentMembershipId() ?? undefined)
-        : undefined,
+    member_id: !canViewAllAttendances() ? (getCurrentMembershipId() ?? undefined) : undefined,
     member_ids: selectedMembers.value.length > 0 ? selectedMembers.value : undefined,
-    start: startDate.value,
-    end: endDate.value,
+    start: getLocalizedDayJs(startDate.value).format('YYYY-MM-DD'),
+    end: getLocalizedDayJs(endDate.value).format('YYYY-MM-DD'),
 }));
 const { data: attendanceResponse } = useAttendancesReportQuery(attendanceFilterParams);
 const attendances = computed<Attendance[]>(() => attendanceResponse.value?.data ?? []);
@@ -399,7 +397,11 @@ async function downloadExport(format: ExportFormat) {
             @select-all="selectedTimeEntries = [...timeEntries]"
             @unselect-all="selectedTimeEntries = []"></TimeEntryMassActionRow>
         <div class="w-full relative @container">
-            <div v-for="row in reportRows" :key="row.type + '-' + (row.type === 'time-entry' ? row.entry.id : row.attendance.id)">
+            <div
+                v-for="row in reportRows"
+                :key="
+                    row.type + '-' + (row.type === 'time-entry' ? row.entry.id : row.attendance.id)
+                ">
                 <AttendanceRow
                     v-if="row.type === 'attendance'"
                     :attendance="row.attendance"

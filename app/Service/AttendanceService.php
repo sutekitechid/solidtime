@@ -69,12 +69,7 @@ class AttendanceService
      */
     public function effectiveSeconds(Attendance $attendance): int
     {
-        $seconds = (int) $attendance->getDuration()->totalSeconds;
-        if ($attendance->duration_mode === AttendanceDurationMode::FullDay) {
-            return 8 * 3600;
-        }
-
-        return $seconds;
+        return $attendance->getEffectiveDurationSeconds();
     }
 
     /**

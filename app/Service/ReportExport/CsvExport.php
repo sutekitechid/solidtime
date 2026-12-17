@@ -72,6 +72,29 @@ abstract class CsvExport
     }
 
     /**
+     * Sort value used to merge extra rows into the descending query stream.
+     * Return null (default) to append extra rows after all query results.
+     *
+     * @param  array<string, string|float|Carbon|null>  $row
+     */
+    protected function extraRowSortValue(array $row): ?Carbon
+    {
+        return null;
+    }
+
+    /**
+     * Sort value of a query model, in the same descending order as the query.
+     * Must be implemented together with extraRowSortValue() to merge extra
+     * rows into the stream instead of appending them at the end.
+     *
+     * @param  T  $model
+     */
+    protected function rowSortValue(Model $model): ?Carbon
+    {
+        return null;
+    }
+
+    /**
      * @throws CannotInsertRecord
      * @throws Exception
      * @throws UnavailableStream
@@ -85,22 +108,51 @@ abstract class CsvExport
         $writer->setEscape('');
         $writer->insertOne(static::HEADER);
 
-        $this->builder->chunk($this->chunk, function (Collection $models) use ($writer): void {
+        $writeRow = function (array $data) use ($writer): void {
+            $row = $this->convertRow($data);
+            $this->validateRow($row);
+
+            $writer->insertOne(array_values($row));
+        };
+
+        /** @var array<int, array{sort: Carbon|null, row: array<string, string|float|Carbon|null>}> $extraRows */
+        $extraRows = array_map(
+            fn (array $data): array => ['sort' => $this->extraRowSortValue($data), 'row' => $data],
+            $this->extraRows()
+        );
+        $mergeExtraRows = $extraRows !== [] && array_reduce($extraRows, fn (bool $carry, array $extra): bool => $carry && $extra['sort'] !== null, true);
+        if ($mergeExtraRows) {
+            usort($extraRows, function (array $a, array $b): int {
+                if ($a['sort']->equalTo($b['sort'])) {
+                    return 0;
+                }
+
+                return $a['sort'] > $b['sort'] ? -1 : 1;
+            });
+        }
+        $extraIndex = 0;
+        $extraCount = count($extraRows);
+
+        $this->builder->chunk($this->chunk, function (Collection $models) use ($writer, $writeRow, $extraRows, $mergeExtraRows, &$extraIndex, $extraCount): void {
             /** @var T $model */
             foreach ($models as $model) {
-                $data = $this->mapRow($model);
-                $row = $this->convertRow($data);
+                if ($mergeExtraRows) {
+                    $modelSort = $this->rowSortValue($model);
+                    while ($extraIndex < $extraCount && $modelSort !== null && $extraRows[$extraIndex]['sort'] >= $modelSort) {
+                        $writeRow($extraRows[$extraIndex]['row']);
+                        $extraIndex++;
+                    }
+                }
+
+                $row = $this->convertRow($this->mapRow($model));
                 $this->validateRow($row);
 
                 $writer->insertOne(array_values($row));
             }
         });
 
-        foreach ($this->extraRows() as $data) {
-            $row = $this->convertRow($data);
-            $this->validateRow($row);
-
-            $writer->insertOne(array_values($row));
+        for (; $extraIndex < $extraCount; $extraIndex++) {
+            $writeRow($extraRows[$extraIndex]['row']);
         }
 
         Storage::disk($this->disk)->putFileAs($this->folderPath, new File($tempDirectory->path($this->filename)), $this->filename);

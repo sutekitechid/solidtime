@@ -60,6 +60,19 @@ class Attendance extends Model implements AuditableContract
         return $this->start_time->diffAsCarbonInterval($this->end_time);
     }
 
+    /**
+     * Duration that counts as working time: a full day (08:00-17:00, 9 calendar
+     * hours) counts as 8 working hours; all other modes count as-is.
+     */
+    public function getEffectiveDurationSeconds(): int
+    {
+        if ($this->duration_mode === AttendanceDurationMode::FullDay) {
+            return 8 * 3600;
+        }
+
+        return (int) $this->getDuration()->totalSeconds;
+    }
+
     public function getMemberId(): string
     {
         return $this->member_id;

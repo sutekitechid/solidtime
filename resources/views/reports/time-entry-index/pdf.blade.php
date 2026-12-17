@@ -164,6 +164,14 @@
             </tr>
             </thead>
             <tbody>
+            @php
+                $attendanceStatusByMemberAndDate = [];
+                foreach ($timeEntries as $reportItem) {
+                    if ($reportItem instanceof \App\Models\Attendance) {
+                        $attendanceStatusByMemberAndDate[$reportItem->member_id.'|'.$reportItem->date->format('Y-m-d')] = $reportItem->status->value;
+                    }
+                }
+            @endphp
             @foreach($timeEntries as $item)
                 @if($item instanceof \App\Models\Attendance)
                     <tr>
@@ -180,7 +188,7 @@
                         </td>
                         <td style="overflow-wrap: break-word; min-width: 75px;">{{ __('attendance.'.$item->status->value) }}</td>
                         <td style="overflow-wrap: break-word; min-width: 75px;">
-                            {{ $localization->formatIntervalForReporting(CarbonInterval::seconds(app(\App\Service\AttendanceService::class)->effectiveSeconds($item))) }}
+                            {{ $localization->formatIntervalForReporting(CarbonInterval::seconds($item->getEffectiveDurationSeconds())) }}
                         </td>
                         <td style="overflow-wrap: break-word;">-</td>
                         <td style="overflow-wrap: break-word;">No</td>
@@ -217,10 +225,7 @@
                         </td>
                         <td style="overflow-wrap: break-word; min-width: 75px;">
                             @php
-                                $attendanceStatus = app(\App\Service\AttendanceLookup::class)->statusFor(
-                                    $timeEntry->member_id,
-                                    $timeEntry->start->timezone($timezone)->format('Y-m-d')
-                                );
+                                $attendanceStatus = $attendanceStatusByMemberAndDate[$timeEntry->member_id.'|'.$timeEntry->start->timezone($timezone)->format('Y-m-d')] ?? null;
                             @endphp
                             {{ $attendanceStatus !== null ? __('attendance.'.$attendanceStatus) : '-' }}
                         </td>

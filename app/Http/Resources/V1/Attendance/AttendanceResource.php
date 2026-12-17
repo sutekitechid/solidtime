@@ -35,8 +35,8 @@ class AttendanceResource extends BaseResource
             'start_time' => $this->formatDateTime($this->resource->start_time),
             /** End time (UTC ISO 8601) */
             'end_time' => $this->formatDateTime($this->resource->end_time),
-            /** Duration in seconds */
-            'duration' => (int) $this->resource->getDuration()->totalSeconds,
+            /** Effective duration in seconds (a full day counts as 8 working hours, as in reports) */
+            'duration' => $this->resource->getEffectiveDurationSeconds(),
             /** How the times were chosen */
             'duration_mode' => $this->resource->duration_mode->value,
             /** Optional note */
